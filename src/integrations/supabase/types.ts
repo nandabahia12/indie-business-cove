@@ -706,6 +706,58 @@ export type Database = {
           },
         ]
       }
+      financeiro_madeleine_pilot_orgs: {
+        Row: { organization_id: string }
+        Insert: { organization_id: string }
+        Update: { organization_id?: string }
+        Relationships: [
+          {
+            foreignKeyName: "financeiro_madeleine_pilot_orgs_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: true
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      financeiro_madeleine_works: {
+        Row: {
+          id: string
+          organization_id: string
+          deal_id: string
+          event_date: string
+          events: Json
+          created_by: string
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          organization_id: string
+          deal_id: string
+          event_date: string
+          events?: Json
+          created_by: string
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          organization_id?: string
+          deal_id?: string
+          event_date?: string
+          events?: Json
+          created_by?: string
+          created_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "financeiro_madeleine_works_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       files: {
         Row: {
           bucket: string
@@ -1548,6 +1600,27 @@ export type Database = {
       }
       crm_seed_stages: { Args: { _org: string }; Returns: undefined }
       crm_valid_doc: { Args: { _d: string }; Returns: boolean }
+      financeiro_madeleine_enabled: {
+        Args: { _org: string }
+        Returns: boolean
+      }
+      financeiro_start_madeleine: {
+        Args: { _org: string; _deal: string; _event_date: string }
+        Returns: string
+      }
+      financeiro_record_madeleine: {
+        Args: {
+          _org: string
+          _work: string
+          _operation: string
+          _kind: string
+          _target: string
+          _date: string
+          _cents?: number
+          _label?: string
+        }
+        Returns: undefined
+      }
       get_org_preset: { Args: { _org: string }; Returns: Json }
       has_org_permission: {
         Args: { _org: string; _permission: string }

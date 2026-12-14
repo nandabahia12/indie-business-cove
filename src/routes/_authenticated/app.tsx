@@ -8,6 +8,7 @@ import { listMyOrganizations } from "@/modules/core/organizations.functions";
 import { getOrgContext } from "@/modules/core/members.functions";
 import { OrgContext } from "@/modules/core/org-context";
 import { getStoredOrgId, storeOrgId } from "@/lib/active-org";
+import { madeleinePilotEnabled } from "@/modules/financeiro/pilot-config";
 import { roleLabel } from "@/modules/core/roles";
 import { CreateOrganization } from "@/modules/core/components/create-organization";
 import { Button } from "@/components/ui/button";
@@ -118,6 +119,9 @@ function AppLayout() {
           )}
           <nav className="flex flex-wrap gap-4 text-sm">
             <Link to="/app" activeOptions={{ exact: true }} className="text-muted-foreground [&.active]:text-foreground">Início</Link>
+            {madeleinePilotEnabled && value?.can("financeiro.read") && (
+              <Link to="/app/financeiro" className="text-muted-foreground [&.active]:text-foreground">Financeiro</Link>
+            )}
             {value?.can("crm.read") && (
               <>
                 <Link to="/app/crm" className="text-muted-foreground [&.active]:text-foreground">Clientes</Link>

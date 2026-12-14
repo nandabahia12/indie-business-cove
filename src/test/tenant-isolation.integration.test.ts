@@ -63,7 +63,7 @@ describe.skipIf(!enabled)("isolamento entre organizações", { timeout: 30_000 }
     orgA = await makeOrg(A.db, "a");
     orgB = await makeOrg(B.db, "b");
     // Organização A habilita o módulo financeiro e cria dados sensíveis.
-    for (const m of ["comercial", "financeiro", "producao", "agenda", "documentos"]) {
+    for (const m of ["comercial", "crm", "financeiro", "producao", "agenda", "documentos"]) {
       const { error } = await A.db.from("organization_modules").upsert({ organization_id: orgA, module_key: m, enabled: true });
       if (error) throw error;
     }
@@ -232,6 +232,83 @@ describe.skipIf(!enabled)("isolamento entre organizações", { timeout: 30_000 }
     expect(cross.error).not.toBeNull();
     const { data } = await B.db.from("user_dashboard_layouts").select("*").eq("organization_id", orgA);
     expect(data ?? []).toEqual([]);
+  });
+
+  it("Madeleine: exige oportunidade ganha da organização e isola leitura e correções", async () => {
+    for (const module_key of ["crm", "financeiro"]) {
+      expect((await B.db.from("organization_modules").upsert({ organization_id: orgB, module_key, enabled: true })).error).toBeNull();
+    }
+    const enrolled = await admin.from("financeiro_madeleine_pilot_orgs").insert({ organization_id: orgA });
+    expect(enrolled.error).toBeNull();
+    expect((await A.db.rpc("financeiro_madeleine_enabled", { _org: orgA })).data).toBe(true);
+    expect((await B.db.rpc("financeiro_madeleine_enabled", { _org: orgB })).data).toBe(false);
+    expect((await B.db.rpc("financeiro_madeleine_enabled", { _org: orgA })).data).toBe(false);
+    expect((await B.db.from("financeiro_madeleine_pilot_orgs").insert({ organization_id: orgB })).error?.code).toBe("42501");
+    expect((await A.db.from("financeiro_madeleine_pilot_orgs").select("organization_id")).error?.code).toBe("42501");
+
+    const { error: seedError } = await A.db.rpc("crm_seed_stages", { _org: orgA });
+    expect(seedError).toBeNull();
+    const stages = await A.db.from("crm_pipeline_stages").select("id, kind")
+      .eq("organization_id", orgA).is("archived_at", null);
+    expect(stages.error).toBeNull();
+    const open = stages.data?.find((stage) => stage.kind === "open");
+    const won = stages.data?.find((stage) => stage.kind === "won");
+    if (!open || !won) throw new Error("Etapas do CRM ausentes");
+
+    const { data: contact, error: contactError } = await A.db.from("crm_contacts")
+      .insert({ organization_id: orgA, name: "Contato Madeleine sintético" }).select("id").single();
+    if (contactError) throw contactError;
+    const { data: deal, error: dealError } = await A.db.from("crm_deals")
+      .insert({ organization_id: orgA, contact_id: contact.id, stage_id: open.id, title: "Madeleine sintético" })
+      .select("id").single();
+    if (dealError) throw dealError;
+
+    const start = { _org: orgA, _deal: deal.id, _event_date: "2025-08-20" };
+    expect((await A.db.rpc("financeiro_start_madeleine", start)).error?.code).toBe("P0002");
+    expect((await A.db.from("crm_deals").update({ stage_id: won.id }).eq("id", deal.id)).error).toBeNull();
+    const created = await A.db.rpc("financeiro_start_madeleine", start);
+    expect(created.error).toBeNull();
+    if (!created.data) throw new Error("Piloto Madeleine ausente");
+    const work = created.data;
+    expect((await A.db.rpc("financeiro_start_madeleine", start)).data).toBe(work);
+    expect((await A.db.rpc("financeiro_start_madeleine", { ...start, _event_date: "2025-08-21" })).error?.code).toBe("23505");
+    expect((await B.db.rpc("financeiro_start_madeleine", start)).error?.code).toBe("42501");
+    expect((await B.db.rpc("financeiro_start_madeleine", { ...start, _org: orgB })).error?.code).toBe("42501");
+    expect((await F.db.rpc("financeiro_start_madeleine", start)).error?.code).toBe("42501");
+
+    const cross = await B.db.from("financeiro_madeleine_works").select("id").eq("id", work);
+    expect(cross.error).toBeNull();
+    expect(cross.data).toEqual([]);
+    const freelancer = await F.db.from("financeiro_madeleine_works").select("id").eq("id", work);
+    expect(freelancer.error).toBeNull();
+    expect(freelancer.data).toEqual([]);
+    const direct = await A.db.from("financeiro_madeleine_works").update({ events: [] }).eq("id", work);
+    expect(direct.error?.code).toBe("42501");
+
+    const sign = { _org: orgA, _work: work, _operation: crypto.randomUUID(), _kind: "sign", _target: "", _date: "2025-08-01" };
+    expect((await B.db.rpc("financeiro_record_madeleine", sign)).error?.code).toBe("42501");
+    expect((await B.db.rpc("financeiro_record_madeleine", { ...sign, _org: orgB })).error?.code).toBe("42501");
+    expect((await F.db.rpc("financeiro_record_madeleine", sign)).error?.code).toBe("42501");
+    expect((await A.db.rpc("financeiro_record_madeleine", sign)).error).toBeNull();
+    expect((await A.db.rpc("financeiro_record_madeleine", sign)).error).toBeNull();
+    expect((await A.db.rpc("financeiro_record_madeleine", { ...sign, _date: "2025-08-02" })).error?.code).toBe("23505");
+
+    const receipt = { ...sign, _operation: crypto.randomUUID(), _kind: "receipt", _target: "sinal", _date: "2025-08-02", _cents: 81_000 };
+    expect((await A.db.rpc("financeiro_record_madeleine", receipt)).error).toBeNull();
+    const excess = { ...receipt, _operation: crypto.randomUUID(), _cents: 1 };
+    expect((await A.db.rpc("financeiro_record_madeleine", excess)).error?.code).toBe("22023");
+    const cancel = { ...sign, _operation: crypto.randomUUID(), _kind: "void_receipt", _target: receipt._operation, _date: "2025-08-03" };
+    expect((await A.db.rpc("financeiro_record_madeleine", cancel)).error?.code).toBe("22023");
+    expect((await A.db.rpc("financeiro_record_madeleine", { ...cancel, _label: "Pix duplicado" })).error).toBeNull();
+    expect((await A.db.rpc("financeiro_record_madeleine", excess)).error).toBeNull();
+    const persisted = await A.db.from("financeiro_madeleine_works").select("events").eq("id", work).single();
+    expect(persisted.error).toBeNull();
+    expect(persisted.data?.events).toEqual([
+      { id: sign._operation, kind: "sign", target: "", date: "2025-08-01", cents: null, label: null, actor: A.id, at: expect.any(String) },
+      { id: receipt._operation, kind: "receipt", target: "sinal", date: "2025-08-02", cents: 81_000, label: null, actor: A.id, at: expect.any(String) },
+      { id: cancel._operation, kind: "void_receipt", target: receipt._operation, date: "2025-08-03", cents: null, label: "Pix duplicado", actor: A.id, at: expect.any(String) },
+      { id: excess._operation, kind: "receipt", target: "sinal", date: "2025-08-02", cents: 1, label: null, actor: A.id, at: expect.any(String) },
+    ]);
   });
 
   it("preset de outra organização não é entregue", async () => {
